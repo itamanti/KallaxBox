@@ -40,7 +40,13 @@ import { BoxEditModal } from './components/BoxEditModal';
 import { BggSearchModal } from './components/BggSearchModal';
 import { BgStatsImportModal } from './components/BgStatsImportModal';
 import { KallaxConfigModal } from './components/KallaxConfigModal';
-import { ShelfMenuModal } from './components/ShelfMenuModal';
+import { ShelfMenuModal, ShelfMenuTab } from './components/ShelfMenuModal';
+import {
+  KallaxBoxBackup,
+  createBackupPayload,
+  getBackupFilename,
+  serializeBackupPayload,
+} from './utils/backup';
 import { AlertTriangle, CheckCircle2, X, Sparkles, Info } from 'lucide-react';
 
 const DEFAULT_CONFIG: KallaxConfig = {
@@ -214,6 +220,7 @@ export default function App() {
   const [isBgStatsModalOpen, setIsBgStatsModalOpen] = useState(false);
   const [isConfigModalOpen, setIsConfigModalOpen] = useState(false);
   const [isShelfMenuOpen, setIsShelfMenuOpen] = useState(false);
+  const [shelfMenuInitialTab, setShelfMenuInitialTab] = useState<ShelfMenuTab>('capacity');
   const [isLibraryDrawerOpen, setIsLibraryDrawerOpen] = useState(false);
 
   // Persistence
@@ -1041,6 +1048,80 @@ export default function App() {
     });
   };
 
+  const handleExportFullBackup = () => {
+    try {
+      const payload = createBackupPayload({
+        games: allGames,
+        shelves,
+        activeShelfId: activeShelf.id,
+        viewMode,
+        showBoxColors,
+      });
+      const jsonText = serializeBackupPayload(payload);
+      const filename = getBackupFilename();
+      const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      setToast({
+        type: 'success',
+        message: `Backup "${filename}" esportato (${allGames.length} giochi, ${shelves.length} ${
+          shelves.length === 1 ? 'scaffale' : 'scaffali'
+        }).`,
+      });
+    } catch {
+      setToast({
+        type: 'error',
+        message: 'Impossibile esportare il file di backup JSON.',
+      });
+    }
+  };
+
+  const handleImportFullBackup = (backup: KallaxBoxBackup) => {
+    requestedCoverIdsRef.current.clear();
+    const nextViewMode = backup.viewMode === '3d' ? '3d' : '2d';
+    const nextShowColors = Boolean(backup.showBoxColors);
+    const restoredActive =
+      backup.shelves.find((s) => s.id === backup.activeShelfId) || backup.shelves[0];
+
+    setAllGames(backup.games);
+    setShelves(backup.shelves);
+    setActiveShelfId(restoredActive.id);
+    setViewMode(nextViewMode);
+    setShowBoxColors(nextShowColors);
+    setSelectedBoxId(null);
+    setCubeDetailCoords(null);
+
+    try {
+      localStorage.setItem('kallaxbox_games', JSON.stringify(backup.games));
+      localStorage.setItem('kallaxbox_shelves', JSON.stringify(backup.shelves));
+      localStorage.setItem('kallaxbox_active_shelf_id', restoredActive.id);
+      localStorage.setItem('kallaxbox_config', JSON.stringify(restoredActive.config));
+      localStorage.setItem('kallaxbox_placements', JSON.stringify(restoredActive.placedBoxes));
+      localStorage.setItem('kallaxbox_view_mode', nextViewMode);
+      localStorage.setItem('kallaxbox_show_box_colors', String(nextShowColors));
+    } catch {
+      // ignore storage quota errors
+    }
+
+    const totalRestoredPlaced = backup.shelves.reduce(
+      (sum, s) => sum + s.placedBoxes.length,
+      0
+    );
+    setToast({
+      type: 'success',
+      message: `Backup ripristinato: ${backup.games.length} giochi, ${backup.shelves.length} ${
+        backup.shelves.length === 1 ? 'scaffale' : 'scaffali'
+      } e ${totalRestoredPlaced} scatole posizionate.`,
+    });
+  };
+
   const handleAddMultipleGames = async (newGames: GameBox[]) => {
     const enriched = newGames.map((g) => {
       const info = lookupBoardGameInfo({ bggId: g.bggId, name: g.name });
@@ -1378,7 +1459,10 @@ export default function App() {
         totalGamesCount={allGames.length}
         onOpenBggModal={() => setIsBggModalOpen(true)}
         onOpenBgStatsModal={() => setIsBgStatsModalOpen(true)}
-        onOpenConfigModal={() => setIsShelfMenuOpen(true)}
+        onOpenConfigModal={() => {
+          setShelfMenuInitialTab('capacity');
+          setIsShelfMenuOpen(true);
+        }}
         onToggleLibrary={() => setIsLibraryDrawerOpen((prev) => !prev)}
       />
 
@@ -1405,7 +1489,10 @@ export default function App() {
           onReorderBoxes={handleReorderBoxes}
           onShowToast={(type, message) => setToast({ type, message })}
           onOpenConfigModal={() => setIsConfigModalOpen(true)}
-          onOpenShelfMenu={() => setIsShelfMenuOpen(true)}
+          onOpenShelfMenu={() => {
+            setShelfMenuInitialTab('capacity');
+            setIsShelfMenuOpen(true);
+          }}
           onUpdateGrid={handleUpdateGrid}
           viewMode={viewMode}
           onToggleViewMode={() => setViewMode((prev) => (prev === '3d' ? '2d' : '3d'))}
@@ -1435,6 +1522,11 @@ export default function App() {
           onClearCollection={handleClearCollection}
           onResetSampleGames={handleResetSampleGames}
           onSearchEstimatedGamesOnline={() => searchAndApplyOnlineDimensions(allGames)}
+          onOpenBackup={() => {
+            setIsLibraryDrawerOpen(false);
+            setShelfMenuInitialTab('backup');
+            setIsShelfMenuOpen(true);
+          }}
           isSearchingOnline={isSearchingOnline}
         />
       </main>
@@ -1515,6 +1607,7 @@ export default function App() {
       <ShelfMenuModal
         isOpen={isShelfMenuOpen}
         onClose={() => setIsShelfMenuOpen(false)}
+        initialTab={shelfMenuInitialTab}
         config={config}
         onUpdateConfig={(newCfg) => setConfig(newCfg)}
         placedBoxes={placedBoxes}
@@ -1524,8 +1617,11 @@ export default function App() {
         onClearAllShelves={handleClearAllShelves}
         shelvesCount={shelves.length}
         totalPlacedCount={placedGameIds.size}
+        totalGamesCount={allGames.length}
         onDeleteShelf={handleDeleteShelf}
         onAddShelf={handleAddShelf}
+        onExportBackup={handleExportFullBackup}
+        onImportBackup={handleImportFullBackup}
       />
 
       {/* Real-time Physical Dimension Overflow & Action Toast Alert */}

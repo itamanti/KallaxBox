@@ -5,11 +5,15 @@ import {
   GameBox,
 } from '../types/kallax';
 import {
+  KallaxBoxBackup,
+  BackupStats,
+  parseBackupPayload,
+} from '../utils/backup';
+import {
   X,
   PieChart,
   Grid,
   Palette,
-  Check,
   Save,
   Sparkles,
   Lock,
@@ -17,13 +21,19 @@ import {
   Trash2,
   Plus,
   SlidersHorizontal,
-  Info,
   Download,
+  Upload,
+  ArrowLeftRight,
+  AlertTriangle,
+  CheckCircle2,
 } from 'lucide-react';
+
+export type ShelfMenuTab = 'capacity' | 'format' | 'actions' | 'backup';
 
 interface ShelfMenuModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialTab?: ShelfMenuTab;
   config: KallaxConfig;
   onUpdateConfig: (newConfig: KallaxConfig) => void;
   placedBoxes: PlacedBox[];
@@ -33,8 +43,11 @@ interface ShelfMenuModalProps {
   onClearAllShelves?: () => void;
   shelvesCount: number;
   totalPlacedCount?: number;
+  totalGamesCount?: number;
   onDeleteShelf?: () => void;
   onAddShelf?: () => void;
+  onExportBackup?: () => void;
+  onImportBackup?: (backup: KallaxBoxBackup) => void;
 }
 
 const SHELF_PRESETS = [
@@ -66,6 +79,7 @@ const SHELF_COLORS: { id: KallaxConfig['shelfColor']; name: string; bg: string; 
 export const ShelfMenuModal: React.FC<ShelfMenuModalProps> = ({
   isOpen,
   onClose,
+  initialTab = 'capacity',
   config,
   onUpdateConfig,
   placedBoxes,
@@ -75,27 +89,65 @@ export const ShelfMenuModal: React.FC<ShelfMenuModalProps> = ({
   onClearAllShelves,
   shelvesCount,
   totalPlacedCount = placedBoxes.length,
+  totalGamesCount = Object.keys(gamesMap).length,
   onDeleteShelf,
   onAddShelf,
+  onExportBackup,
+  onImportBackup,
 }) => {
-  const [activeTab, setActiveTab] = useState<'capacity' | 'format' | 'actions'>('capacity');
+  const [activeTab, setActiveTab] = useState<ShelfMenuTab>(initialTab);
   const [shelfName, setShelfName] = useState(config.name);
   const [rows, setRows] = useState(config.rows);
   const [cols, setCols] = useState(config.cols);
   const [shelfColor, setShelfColor] = useState<KallaxConfig['shelfColor']>(config.shelfColor);
   const [hasUnsavedFormat, setHasUnsavedFormat] = useState(false);
   const [confirmClearTarget, setConfirmClearTarget] = useState<'single' | 'all' | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
+  const [pendingBackup, setPendingBackup] = useState<{
+    fileName: string;
+    backup: KallaxBoxBackup;
+    stats: BackupStats;
+  } | null>(null);
+  const backupFileInputRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     if (isOpen) {
+      setActiveTab(initialTab);
       setShelfName(config.name);
       setRows(config.rows);
       setCols(config.cols);
       setShelfColor(config.shelfColor);
       setHasUnsavedFormat(false);
       setConfirmClearTarget(null);
+      setBackupError(null);
+      setPendingBackup(null);
     }
-  }, [config.name, config.rows, config.cols, config.shelfColor, isOpen]);
+  }, [config.name, config.rows, config.cols, config.shelfColor, isOpen, initialTab]);
+
+  const handleBackupFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      const parsed = parseBackupPayload(text);
+      if (!parsed.ok) {
+        setPendingBackup(null);
+        setBackupError(parsed.error);
+        return;
+      }
+      setBackupError(null);
+      setPendingBackup({
+        fileName: file.name,
+        backup: parsed.backup,
+        stats: parsed.stats,
+      });
+    } catch {
+      setPendingBackup(null);
+      setBackupError('Impossibile leggere il file selezionato.');
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -156,9 +208,9 @@ export const ShelfMenuModal: React.FC<ShelfMenuModalProps> = ({
               <SlidersHorizontal className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2">
-                <span>Menu Scaffale:</span>
-                <span className="text-amber-400">{config.name}</span>
+              <h2 className="text-base font-bold text-white tracking-tight flex flex-wrap items-baseline gap-x-1.5 gap-y-0">
+                <span className="whitespace-nowrap">Menu Scaffale:</span>
+                <span className="text-amber-400 break-words">{config.name}</span>
               </h2>
               <p className="text-xs text-slate-400">
                 Capienza, statistiche volume e configurazione mobile
@@ -175,10 +227,11 @@ export const ShelfMenuModal: React.FC<ShelfMenuModalProps> = ({
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex border-b border-slate-800 bg-slate-950 px-4 pt-2 gap-2 text-xs font-semibold">
+        <div className="flex border-b border-slate-800 bg-slate-950 px-4 pt-2 gap-1.5 sm:gap-2 text-xs font-semibold overflow-x-auto whitespace-nowrap">
           <button
+            type="button"
             onClick={() => setActiveTab('capacity')}
-            className={`pb-2.5 px-3 border-b-2 flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`pb-2.5 px-2.5 sm:px-3 border-b-2 flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
               activeTab === 'capacity'
                 ? 'border-amber-400 text-amber-400 font-bold'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -188,8 +241,9 @@ export const ShelfMenuModal: React.FC<ShelfMenuModalProps> = ({
             <span>Capienza & Volume</span>
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('format')}
-            className={`pb-2.5 px-3 border-b-2 flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`pb-2.5 px-2.5 sm:px-3 border-b-2 flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
               activeTab === 'format'
                 ? 'border-amber-400 text-amber-400 font-bold'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -202,8 +256,9 @@ export const ShelfMenuModal: React.FC<ShelfMenuModalProps> = ({
             )}
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('actions')}
-            className={`pb-2.5 px-3 border-b-2 flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`pb-2.5 px-2.5 sm:px-3 border-b-2 flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
               activeTab === 'actions'
                 ? 'border-amber-400 text-amber-400 font-bold'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -211,6 +266,18 @@ export const ShelfMenuModal: React.FC<ShelfMenuModalProps> = ({
           >
             <Sparkles className="w-4 h-4" />
             <span>Azioni Scaffale</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('backup')}
+            className={`pb-2.5 px-2.5 sm:px-3 border-b-2 flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+              activeTab === 'backup'
+                ? 'border-amber-400 text-amber-400 font-bold'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <ArrowLeftRight className="w-4 h-4" />
+            <span>Backup</span>
           </button>
         </div>
 
@@ -644,6 +711,158 @@ export const ShelfMenuModal: React.FC<ShelfMenuModalProps> = ({
                   </button>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* TAB 4: BACKUP & TRASFERIMENTO */}
+          {activeTab === 'backup' && (
+            <div className="space-y-4">
+              {/* Export Full Backup */}
+              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <Download className="w-4 h-4 text-amber-400" />
+                      Esporta Backup Completo (.json)
+                    </h3>
+                    <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
+                      Salva in un unico file tutta la tua libreria, copertine, note, gli scaffali Kallax e la posizione esatta delle scatole.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onExportBackup?.()}
+                    className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition-all shadow-sm shrink-0 whitespace-nowrap flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Esporta Backup</span>
+                  </button>
+                </div>
+                <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center gap-2 text-[11px] text-slate-300 font-mono">
+                  <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">
+                    {totalGamesCount} {totalGamesCount === 1 ? 'gioco' : 'giochi'}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">
+                    {shelvesCount} {shelvesCount === 1 ? 'scaffale' : 'scaffali'}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">
+                    {totalPlacedCount} {totalPlacedCount === 1 ? 'scatola posizionata' : 'scatole posizionate'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Import / Restore Backup */}
+              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <Upload className="w-4 h-4 text-emerald-400" />
+                      Importa / Ripristina da Backup (.json)
+                    </h3>
+                    <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
+                      Seleziona un file <span className="font-mono text-slate-300">kallaxbox-backup-*.json</span> esportato da un altro dispositivo.
+                    </p>
+                  </div>
+                  <div>
+                    <input
+                      ref={backupFileInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      aria-label="Seleziona file backup JSON"
+                      onChange={handleBackupFileChange}
+                      className="sr-only"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => backupFileInputRef.current?.click()}
+                      className="w-full sm:w-auto px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/30 text-xs font-bold transition-all shrink-0 whitespace-nowrap flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Upload className="w-4 h-4" />
+                      <span>Scegli File JSON</span>
+                    </button>
+                  </div>
+                </div>
+
+                {backupError && (
+                  <div className="p-3 rounded-xl bg-red-950/30 border border-red-500/40 flex items-start gap-2 text-xs text-red-200">
+                    <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                    <span>{backupError}</span>
+                  </div>
+                )}
+
+                {pendingBackup && (
+                  <div className="p-3.5 rounded-xl bg-emerald-950/20 border border-emerald-500/40 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          <span className="truncate">{pendingBackup.fileName}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          Esportato il{' '}
+                          {new Date(pendingBackup.backup.exportedAt).toLocaleString('it-IT', {
+                            dateStyle: 'short',
+                            timeStyle: 'short',
+                          })}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-200">
+                      <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">
+                        {pendingBackup.stats.gamesCount} giochi
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">
+                        {pendingBackup.stats.shelvesCount} scaffali
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800">
+                        {pendingBackup.stats.placedCount} posizionate
+                      </span>
+                    </div>
+
+                    <p className="text-[11px] text-amber-200/90 leading-relaxed">
+                      Confermando, questo backup sostituirà la libreria e gli scaffali attualmente salvati su questo dispositivo.
+                    </p>
+
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPendingBackup(null);
+                          setBackupError(null);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer"
+                      >
+                        Annulla
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onImportBackup?.(pendingBackup.backup);
+                          setPendingBackup(null);
+                          onClose();
+                        }}
+                        className="px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold cursor-pointer transition-all active:scale-95"
+                      >
+                        Ripristina Backup
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* How-to transfer note */}
+              <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs text-slate-300 space-y-1.5">
+                <div className="flex items-center gap-2 text-amber-300 font-semibold">
+                  <ArrowLeftRight className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>Come trasferire tra dispositivi</span>
+                </div>
+                <ol className="text-[11px] text-slate-400 leading-relaxed list-decimal list-inside space-y-0.5">
+                  <li>Premi <strong className="text-slate-200">Esporta Backup</strong> sul dispositivo con la tua libreria aggiornata.</li>
+                  <li>Invia il file <span className="font-mono text-slate-300">.json</span> al secondo dispositivo (AirDrop, Drive, email o WhatsApp).</li>
+                  <li>Apri KallaxBox sul secondo dispositivo, entra in <strong className="text-slate-200">Backup</strong> e carica il file.</li>
+                </ol>
+              </div>
             </div>
           )}
 

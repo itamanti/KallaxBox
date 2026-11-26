@@ -22,6 +22,7 @@ import {
   Clock,
   FileText,
   Sparkles,
+  ArrowLeftRight,
 } from 'lucide-react';
 
 interface LibraryDrawerProps {
@@ -39,6 +40,7 @@ interface LibraryDrawerProps {
   onClearCollection: () => void;
   onResetSampleGames?: () => void;
   onSearchEstimatedGamesOnline?: () => void;
+  onOpenBackup?: () => void;
   isSearchingOnline?: boolean;
 }
 
@@ -57,6 +59,7 @@ export const LibraryDrawer: React.FC<LibraryDrawerProps> = ({
   onClearCollection,
   onResetSampleGames,
   onSearchEstimatedGamesOnline,
+  onOpenBackup,
   isSearchingOnline = false,
 }) => {
   const [activeTab, setActiveTab] = useState<'unplaced' | 'all'>('unplaced');
@@ -107,6 +110,17 @@ export const LibraryDrawer: React.FC<LibraryDrawerProps> = ({
               </h2>
             </div>
             <div className="flex items-center gap-1.5">
+              {onOpenBackup && (
+                <button
+                  type="button"
+                  onClick={onOpenBackup}
+                  className="px-2 py-1 rounded-lg text-xs font-semibold text-amber-300 hover:text-amber-200 hover:bg-amber-950/40 border border-amber-500/30 flex items-center gap-1 transition-colors cursor-pointer"
+                  title="Esporta o ripristina backup completo (.json)"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                  <span>Backup</span>
+                </button>
+              )}
               {allGames.length > 0 && (
                 <button
                   type="button"
