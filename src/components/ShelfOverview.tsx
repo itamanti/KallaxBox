@@ -51,9 +51,9 @@ interface ShelfOverviewProps {
   placedBoxes: PlacedBox[];
   gamesMap: Record<string, GameBox>;
   selectedBoxId: string | null;
-  onSelectBox: (boxId: string | null) => void;
-  onOpenCubeDetail: (row: number, col: number) => void;
-  onRotateBox: (placedId: string, e?: React.MouseEvent) => void;
+  onSelectBox: (boxId: string | null, shelfId?: string) => void;
+  onOpenCubeDetail: (row: number, col: number, shelfId?: string) => void;
+  onRotateBox: (placedId: string, e?: React.MouseEvent, shelfId?: string) => void;
   onToggleOrientation?: (placedId: string, e?: React.MouseEvent) => void;
   onSetOrientation?: (placedId: string, orientation: ShelfOrientation, e?: React.MouseEvent) => void;
   onAutoOptimizeCube?: (row: number, col: number, e?: React.MouseEvent) => void;
@@ -76,6 +76,7 @@ interface ShelfOverviewProps {
   onAddShelf?: () => void;
   onRenameShelf?: (shelfId: string, newName: string) => void;
   onClearAllShelves?: () => void;
+  onUpdateShelvesLayout?: (nextShelves: ShelfUnit[], toastMessage?: string) => void;
 }
 
 // Official IKEA Kallax standard models
@@ -129,6 +130,7 @@ export const ShelfOverview: React.FC<ShelfOverviewProps> = ({
   onAddShelf,
   onRenameShelf,
   onClearAllShelves,
+  onUpdateShelvesLayout,
 }) => {
   const [isRenaming, setIsRenaming] = useState(false);
   const [tempShelfName, setTempShelfName] = useState(config.name);
@@ -450,10 +452,10 @@ export const ShelfOverview: React.FC<ShelfOverviewProps> = ({
   const selectedGame = selectedPlaced ? gamesMap[selectedPlaced.gameId] : null;
 
   return (
-    <div className="flex-1 min-w-0 w-full flex flex-col space-y-3.5">
+    <div className="flex-1 min-w-0 w-full flex flex-col space-y-2.5 sm:space-y-3.5">
       
       {/* Shelf Control & Top Bar */}
-      <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+      <div className="p-2.5 sm:p-4 rounded-2xl bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 shadow-lg">
         {/* Left: Shelf Name or Dropdown Menu if multiple shelves exist */}
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center font-bold shrink-0">
@@ -841,11 +843,16 @@ export const ShelfOverview: React.FC<ShelfOverviewProps> = ({
           <Kallax3DScene
             config={config}
             placedBoxes={placedBoxes}
+            shelves={shelves}
+            activeShelfId={activeShelfId}
+            onSelectShelf={onSelectShelf}
+            onAddShelf={onAddShelf}
+            onUpdateShelvesLayout={onUpdateShelvesLayout}
             gamesMap={gamesMap}
             selectedBoxId={selectedBoxId}
             onSelectBox={onSelectBox}
             onOpenCubeDetail={onOpenCubeDetail}
-            onRotateBox={(placedId) => onRotateBox(placedId)}
+            onRotateBox={(placedId, e, shelfId) => onRotateBox(placedId, e, shelfId)}
             showBoxColors={effectiveShowBoxColors}
             onToggleBoxColors={handleToggleBoxColors}
           />

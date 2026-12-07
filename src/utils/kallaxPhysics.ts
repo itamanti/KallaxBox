@@ -451,6 +451,143 @@ export const syncCubePlacedBoxesPositions = (
 };
 
 /**
+ * Computes deterministic visual order indices (0..n-1) for boxes inside a cube
+ * based on their current physical coordinates (left-to-right across columns,
+ * bottom-to-top within stacked columns), breaking overlapping ties using lastMovedAt.
+ */
+export const reorderCubeBoxesByVisualPosition = (
+  cubeBoxes: PlacedBox[],
+  gamesMap: Record<string, GameBox>
+): PlacedBox[] => {
+  if (cubeBoxes.length <= 1) {
+    return cubeBoxes.map((b, idx) => ({ ...b, order: idx }));
+  }
+
+  const items = cubeBoxes.map((b) => {
+    const g = gamesMap[b.gameId];
+    const eff = g
+      ? getEffectiveDimensions(g, b.orientation, b.rotation90)
+      : { displayWidth: 10, displayHeight: 10, shelfDepth: 10 };
+    const x = b.posX ?? 0;
+    const y = b.posY ?? 0;
+    return {
+      placed: b,
+      x,
+      y,
+      width: eff.displayWidth,
+      height: eff.displayHeight,
+    };
+  });
+
+  const allHorizontal = cubeBoxes.every((b) => b.orientation === 'horizontal');
+  if (allHorizontal) {
+    const sorted = [...items].sort((a, b) => {
+      const yBucketA = Math.round(a.y);
+      const yBucketB = Math.round(b.y);
+      if (yBucketA !== yBucketB) return yBucketA - yBucketB;
+      const xBucketA = Math.round(a.x);
+      const xBucketB = Math.round(b.x);
+      if (xBucketA !== xBucketB) return xBucketA - xBucketB;
+      const tA = a.placed.lastMovedAt ?? 0;
+      const tB = b.placed.lastMovedAt ?? 0;
+      if (tA !== tB) return tB - tA;
+      if (Math.abs(a.y - b.y) > 0.05) return a.y - b.y;
+      return a.placed.order - b.placed.order;
+    });
+
+    return sorted.map((it, idx) => ({
+      ...it.placed,
+      order: idx,
+    }));
+  }
+
+  // Identify base (floor-level) boxes vs upper (stacked) boxes resting on top of lower boxes.
+  const supportIndex = new Array<number>(items.length).fill(-1);
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.y < 1.5) continue;
+    let bestBelowIdx = -1;
+    let bestOverlap = 0;
+    for (let j = 0; j < items.length; j++) {
+      if (i === j) continue;
+      const below = items[j];
+      if (below.y + below.height <= it.y + 1.0) {
+        const overlapX = Math.min(it.x + it.width, below.x + below.width) - Math.max(it.x, below.x);
+        if ((overlapX >= Math.min(it.width, below.width) * 0.25 || overlapX >= 1.5) && overlapX > bestOverlap) {
+          bestOverlap = overlapX;
+          bestBelowIdx = j;
+        }
+      }
+    }
+    supportIndex[i] = bestBelowIdx;
+  }
+
+  const getRootBaseIndex = (idx: number): number => {
+    let curr = idx;
+    const visited = new Set<number>();
+    while (supportIndex[curr] !== -1 && !visited.has(curr)) {
+      visited.add(curr);
+      curr = supportIndex[curr];
+    }
+    return curr;
+  };
+
+  const baseIndices = items
+    .map((_, idx) => idx)
+    .filter((idx) => supportIndex[idx] === -1);
+
+  baseIndices.sort((ia, ib) => {
+    const a = items[ia];
+    const b = items[ib];
+    const xBucketA = Math.round(a.x);
+    const xBucketB = Math.round(b.x);
+    if (xBucketA !== xBucketB) return xBucketA - xBucketB;
+    const tA = a.placed.lastMovedAt ?? 0;
+    const tB = b.placed.lastMovedAt ?? 0;
+    if (tA !== tB) return tB - tA;
+    if (Math.abs(a.x - b.x) > 0.05) return a.x - b.x;
+    return a.placed.order - b.placed.order;
+  });
+
+  const uppersByBase = new Map<number, number[]>();
+  for (let idx = 0; idx < items.length; idx++) {
+    if (supportIndex[idx] === -1) continue;
+    const rootIdx = getRootBaseIndex(idx);
+    const list = uppersByBase.get(rootIdx) || [];
+    list.push(idx);
+    uppersByBase.set(rootIdx, list);
+  }
+
+  const orderedIndices: number[] = [];
+  for (const baseIdx of baseIndices) {
+    orderedIndices.push(baseIdx);
+    const uppers = uppersByBase.get(baseIdx);
+    if (uppers && uppers.length > 0) {
+      uppers.sort((ia, ib) => {
+        const a = items[ia];
+        const b = items[ib];
+        const yBucketA = Math.round(a.y);
+        const yBucketB = Math.round(b.y);
+        if (yBucketA !== yBucketB) return yBucketA - yBucketB;
+        const xBucketA = Math.round(a.x);
+        const xBucketB = Math.round(b.x);
+        if (xBucketA !== xBucketB) return xBucketA - xBucketB;
+        const tA = a.placed.lastMovedAt ?? 0;
+        const tB = b.placed.lastMovedAt ?? 0;
+        if (tA !== tB) return tB - tA;
+        return a.placed.order - b.placed.order;
+      });
+      orderedIndices.push(...uppers);
+    }
+  }
+
+  return orderedIndices.map((idx, orderIdx) => ({
+    ...items[idx].placed,
+    order: orderIdx,
+  }));
+};
+
+/**
  * Packs boxes without leaving gaps between them (affiancamento perfetto a contatto).
  * Orders columns and boxes according to the exact positions the user placed them on screen:
  * - Eliminates all gaps by packing columns flush from left to right (currentX += col.width).
@@ -488,17 +625,17 @@ export const packAndAlignWithoutGaps = (
   // Check if ALL boxes are horizontal
   const allHorizontal = cubeBoxes.every((b) => b.orientation === 'horizontal');
   if (allHorizontal) {
-    // Sort vertically by centerY (bottom to top: ascending Y)
+    // Sort vertically by y (bottom to top: ascending Y)
     const sortedByY = [...items].sort((a, b) => {
+      const yBucketA = Math.round(a.y);
+      const yBucketB = Math.round(b.y);
+      if (yBucketA !== yBucketB) return yBucketA - yBucketB;
       if (Math.abs(a.centerY - b.centerY) > 0.3) {
         return a.centerY - b.centerY;
       }
-      if (Math.abs(a.y - b.y) > 0.3) {
-        return a.y - b.y;
-      }
       const tA = a.placed.lastMovedAt ?? 0;
       const tB = b.placed.lastMovedAt ?? 0;
-      if (tA !== tB) return tA - tB;
+      if (tA !== tB) return tB - tA;
       return a.placed.order - b.placed.order;
     });
 
@@ -517,8 +654,6 @@ export const packAndAlignWithoutGaps = (
 
   // Mixed or side-by-side:
   // Identify base (floor-level) boxes vs upper (stacked) boxes resting on top of other boxes.
-  // A box is an upper box if there is another box beneath it (its bottom y is noticeably above floor
-  // and overlaps horizontally with a lower box whose top <= item.y + 1.0).
   const isUpper = new Array<boolean>(items.length).fill(false);
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
@@ -539,17 +674,15 @@ export const packAndAlignWithoutGaps = (
   const baseItems = items.filter((_, i) => !isUpper[i]);
   const upperItems = items.filter((_, i) => isUpper[i]);
 
-  // Sort base items left to right
+  // Sort base items left to right (bucketed to 1cm so overlapping boxes at the same edge sort by lastMovedAt)
   baseItems.sort((a, b) => {
-    if (Math.abs(a.centerX - b.centerX) > 0.8) {
-      return a.centerX - b.centerX;
-    }
-    if (Math.abs(a.x - b.x) > 0.5) {
-      return a.x - b.x;
-    }
-    if (a.x <= 1.5 && b.x <= 1.5 && (a.placed.lastMovedAt ?? 0) !== (b.placed.lastMovedAt ?? 0)) {
-      return (b.placed.lastMovedAt ?? 0) - (a.placed.lastMovedAt ?? 0);
-    }
+    const xBucketA = Math.round(a.x);
+    const xBucketB = Math.round(b.x);
+    if (xBucketA !== xBucketB) return xBucketA - xBucketB;
+    const tA = a.placed.lastMovedAt ?? 0;
+    const tB = b.placed.lastMovedAt ?? 0;
+    if (tA !== tB) return tB - tA;
+    if (Math.abs(a.x - b.x) > 0.05) return a.x - b.x;
     return a.placed.order - b.placed.order;
   });
 
@@ -634,7 +767,7 @@ export const packAndAlignWithoutGaps = (
     });
   }
 
-  return result;
+  return reorderCubeBoxesByVisualPosition(result, gamesMap);
 };
 
 export interface PackingValidationResult {

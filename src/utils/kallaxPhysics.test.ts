@@ -10,6 +10,7 @@ import {
   syncCubePlacedBoxesPositions,
   packAndAlignWithoutGaps,
   validateAndPackCubeBoxes,
+  reorderCubeBoxesByVisualPosition,
   Box2D,
   ShelfBounds,
 } from './kallaxPhysics';
@@ -402,6 +403,66 @@ test('syncCubePlacedBoxesPositions keeps unpositioned floor boxes on the left wh
   assert.equal(su1.posX, 0);
   assert.equal(su1.posY, 22.0);
 });
+
+test('reorderCubeBoxesByVisualPosition updates box list order when dragging vertical boxes left or right', () => {
+  const wingspan: GameBox = { id: 'g-w', name: 'Wingspan', width: 29.6, height: 29.6, depth: 7.5 };
+  const ticket: GameBox = { id: 'g-t', name: 'Ticket', width: 29.8, height: 29.8, depth: 7.2 };
+  const everdell: GameBox = { id: 'g-e', name: 'Everdell', width: 29.7, height: 29.7, depth: 7.0 };
+  const gamesMap = { 'g-w': wingspan, 'g-t': ticket, 'g-e': everdell };
+
+  // User dragged Wingspan (previously order 0 at x=0) to the right of Ticket (x=7.5) and Everdell (x=14.7)
+  const movedRight: PlacedBox[] = [
+    { id: 'p-w', gameId: 'g-w', cubeRow: 0, cubeCol: 0, orientation: 'vertical', rotation90: 0, order: 0, posX: 22.5, posY: 0, lastMovedAt: 500 },
+    { id: 'p-t', gameId: 'g-t', cubeRow: 0, cubeCol: 0, orientation: 'vertical', rotation90: 0, order: 1, posX: 7.5, posY: 0, lastMovedAt: 100 },
+    { id: 'p-e', gameId: 'g-e', cubeRow: 0, cubeCol: 0, orientation: 'vertical', rotation90: 0, order: 2, posX: 14.7, posY: 0, lastMovedAt: 100 },
+  ];
+
+  const reordered = reorderCubeBoxesByVisualPosition(movedRight, gamesMap);
+  assert.deepEqual(reordered.map((b) => b.id), ['p-t', 'p-e', 'p-w']);
+  assert.deepEqual(reordered.map((b) => b.order), [0, 1, 2]);
+});
+
+test('reorderCubeBoxesByVisualPosition prioritizes newly dropped box when overlapping while unlocked', () => {
+  const wingspan: GameBox = { id: 'g-w', name: 'Wingspan', width: 29.6, height: 29.6, depth: 7.5 };
+  const everdell: GameBox = { id: 'g-e', name: 'Everdell', width: 29.7, height: 29.7, depth: 15.0 };
+  const gamesMap = { 'g-w': wingspan, 'g-e': everdell };
+
+  // Even though Everdell is wider (15cm), it was dropped onto x=0.3 overlapping Wingspan at x=0
+  const droppedLeft: PlacedBox[] = [
+    { id: 'p-w', gameId: 'g-w', cubeRow: 0, cubeCol: 0, orientation: 'vertical', rotation90: 0, order: 0, posX: 0, posY: 0, lastMovedAt: 100 },
+    { id: 'p-e', gameId: 'g-e', cubeRow: 0, cubeCol: 0, orientation: 'vertical', rotation90: 0, order: 1, posX: 0.3, posY: 0, lastMovedAt: 300 },
+  ];
+
+  const reordered = reorderCubeBoxesByVisualPosition(droppedLeft, gamesMap);
+  assert.deepEqual(reordered.map((b) => b.id), ['p-e', 'p-w']);
+  assert.deepEqual(reordered.map((b) => b.order), [0, 1]);
+});
+
+test('reorderCubeBoxesByVisualPosition orders horizontal stacks bottom-to-top and groups mixed columns left-to-right', () => {
+  const catan: GameBox = { id: 'g-c', name: 'Catan', width: 20.0, height: 20.0, depth: 7.0 };
+  const azul: GameBox = { id: 'g-a', name: 'Azul', width: 20.0, height: 20.0, depth: 6.0 };
+  const wingspan: GameBox = { id: 'g-w', name: 'Wingspan', width: 29.5, height: 29.5, depth: 7.5 };
+  const gamesMap = { 'g-c': catan, 'g-a': azul, 'g-w': wingspan };
+
+  // Mixed layout: Catan (0,0) + Azul (0,7) on the left, Wingspan (21,0) on the right
+  const mixed: PlacedBox[] = [
+    { id: 'p-w', gameId: 'g-w', cubeRow: 0, cubeCol: 0, orientation: 'vertical', rotation90: 0, order: 0, posX: 21, posY: 0 },
+    { id: 'p-a', gameId: 'g-a', cubeRow: 0, cubeCol: 0, orientation: 'horizontal', rotation90: 0, order: 1, posX: 0, posY: 7.0 },
+    { id: 'p-c', gameId: 'g-c', cubeRow: 0, cubeCol: 0, orientation: 'horizontal', rotation90: 0, order: 2, posX: 0, posY: 0 },
+  ];
+
+  const reordered = reorderCubeBoxesByVisualPosition(mixed, gamesMap);
+  assert.deepEqual(reordered.map((b) => b.id), ['p-c', 'p-a', 'p-w']);
+
+  // Pure horizontal stack: swapped vertically
+  const horizontalOnly: PlacedBox[] = [
+    { id: 'p-c', gameId: 'g-c', cubeRow: 0, cubeCol: 0, orientation: 'horizontal', rotation90: 0, order: 0, posX: 0, posY: 7.0 },
+    { id: 'p-a', gameId: 'g-a', cubeRow: 0, cubeCol: 0, orientation: 'horizontal', rotation90: 0, order: 1, posX: 0, posY: 0 },
+  ];
+  const reorderedHoriz = reorderCubeBoxesByVisualPosition(horizontalOnly, gamesMap);
+  assert.deepEqual(reorderedHoriz.map((b) => b.id), ['p-a', 'p-c']);
+});
+
 
 
 

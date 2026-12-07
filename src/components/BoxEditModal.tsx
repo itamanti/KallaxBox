@@ -328,6 +328,8 @@ export const BoxEditModal: React.FC<BoxEditModalProps> = ({
       setWidth(info.width);
       setHeight(info.height);
       setDepth(info.depth);
+      setDimensionSource('Database verificato');
+      if (info.bggId && !bggId) setBggId(String(info.bggId));
       if (info.year && !year) setYear(String(info.year));
       if (info.thumbnail && !thumbnail) setThumbnail(info.thumbnail);
     }
@@ -443,7 +445,7 @@ export const BoxEditModal: React.FC<BoxEditModalProps> = ({
 
       let data: any = null;
       try {
-        const res = await fetch(url, { signal: createTimeoutSignal(15000) });
+        const res = await fetch(url, { signal: createTimeoutSignal(30000) });
         if (res.ok) {
           data = await res.json();
         }
@@ -636,7 +638,7 @@ export const BoxEditModal: React.FC<BoxEditModalProps> = ({
         if (year && parseInt(year, 10) > 0) params.set('year', year.trim());
 
         const res = await fetch(`/api/games/web-dimensions?${params.toString()}`, {
-          signal: createTimeoutSignal(15000),
+          signal: createTimeoutSignal(30000),
         });
         if (res.ok) {
           backendResponded = true;
@@ -696,18 +698,29 @@ export const BoxEditModal: React.FC<BoxEditModalProps> = ({
         // Backend not reachable, continue to direct browser Wikipedia fallback
       }
 
-      // 3. Offline / static hosting fallback: direct Wikipedia CORS search from browser
+      // 3. Offline / static hosting fallback: direct Wikipedia (EN + IT) CORS search from browser
       if (!backendResponded) {
         try {
-          const wikiRes = await fetch(
-            `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-              `"${trimmed}" "board game"`
-            )}&gsrlimit=2&prop=extracts|pageimages&explaintext=1&exchars=4000&pithumbsize=400&format=json&origin=*`,
-            { signal: createTimeoutSignal(3500) }
+          const wikiQueries = [
+            { lang: 'en', q: `"${trimmed}" "board game"` },
+            { lang: 'it', q: `${trimmed} gioco` },
+          ];
+          const wikiResponses = await Promise.all(
+            wikiQueries.map(async ({ lang, q }) => {
+              const wikiRes = await fetch(
+                `https://${lang}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+                  q
+                )}&gsrlimit=2&prop=extracts|pageimages&explaintext=1&exchars=4000&pithumbsize=400&format=json&origin=*`,
+                { signal: createTimeoutSignal(4000) }
+              ).catch(() => null);
+              if (!wikiRes || !wikiRes.ok) return [];
+              const wikiData = await wikiRes.json().catch(() => null);
+              return Object.values(wikiData?.query?.pages || {}) as any[];
+            })
           );
-          if (wikiRes.ok) {
-            const wikiData = await wikiRes.json();
-            const pages = Object.values(wikiData.query?.pages || {}) as any[];
+
+          const pages = wikiResponses.flat();
+          if (pages.length > 0) {
             const wikiThumb = sanitizeBoxImageUrl(
               pages.find((p) => typeof p?.thumbnail?.source === 'string')?.thumbnail?.source
             );

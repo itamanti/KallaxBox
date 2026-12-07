@@ -8,12 +8,28 @@ import {
   extractAmazonProductDimensions,
   parseGeminiJsonDimensions,
   isGeminiRateLimitError,
+  shouldSplitColonSubtitleForWebSearch,
+  isGeekdoTitleCompatibleWithQuery,
+  isEstimatedDimensionSource,
+  normalizeLoadedDimensionSource,
 } from './dimensionSearch';
 import { lookupBoardGameInfo, parseDimensionsFromText } from '../data/boardGameDatabase';
 
-test('parseDimensionsFromText handles European comma decimals and rejects unrealistic numbers', () => {
+test('parseDimensionsFromText handles European comma decimals, per-unit values, prefixes, and rejects unrealistic numbers', () => {
   const eu = parseDimensionsFromText('Dimensioni prodotto: 29,7 x 29,7 x 7,5 cm');
   assert.deepEqual(eu, { width: 29.7, height: 29.7, depth: 7.5 });
+
+  const perUnitCm = parseDimensionsFromText('Scatola: 30 cm x 30 cm x 7 cm');
+  assert.deepEqual(perUnitCm, { width: 30, height: 30, depth: 7 });
+
+  const prefixCm = parseDimensionsFromText('Misure scatola cm 29,5 x 29,5 x 7');
+  assert.deepEqual(prefixCm, { width: 29.5, height: 29.5, depth: 7 });
+
+  const perUnitMm = parseDimensionsFromText('297 mm x 297 mm x 72 mm');
+  assert.deepEqual(perUnitMm, { width: 29.7, height: 29.7, depth: 7.2 });
+
+  const inchesWithPunct = parseDimensionsFromText('(4.72" x 3.54" x 1.18"), packed');
+  assert.deepEqual(inchesWithPunct, { width: 12.0, height: 9.0, depth: 3.0 });
 
   const inches = parseDimensionsFromText('Size: 4.72 x 3.54 x 1.18 inches');
   assert.deepEqual(inches, { width: 12.0, height: 9.0, depth: 3.0 });
@@ -36,6 +52,40 @@ test('lookupBoardGameInfo does not falsely match expansions or spin-offs to base
   const alpacaEdition = lookupBoardGameInfo({ name: 'Alpaca: Travel, English edition' });
   assert.equal(alpacaEdition.found, true);
   assert.equal(alpacaEdition.width, 12.0);
+});
+
+test('shouldSplitColonSubtitleForWebSearch & isGeekdoTitleCompatibleWithQuery guard against expansion-to-base mismatches', () => {
+  assert.equal(shouldSplitColonSubtitleForWebSearch('Root: The Riverfolk Expansion'), false);
+  assert.equal(shouldSplitColonSubtitleForWebSearch('Everdell: Farshore'), false);
+  assert.equal(shouldSplitColonSubtitleForWebSearch('Wingspan: European Expansion'), false);
+  assert.equal(shouldSplitColonSubtitleForWebSearch('Heat: Pedal to the Metal'), true);
+
+  assert.equal(isGeekdoTitleCompatibleWithQuery('Root', 'Root: The Riverfolk Expansion'), false);
+  assert.equal(isGeekdoTitleCompatibleWithQuery('Root: The Riverfolk Expansion', 'Root: The Riverfolk Expansion'), true);
+  assert.equal(isGeekdoTitleCompatibleWithQuery('Wingspan', 'Wingspan: European Expansion'), false);
+  assert.equal(isGeekdoTitleCompatibleWithQuery('Codenames', 'Nomi in Codice'), true);
+  assert.equal(isGeekdoTitleCompatibleWithQuery('Heat: Pedal to the Metal', 'Heat: Pedal to the Metal'), true);
+});
+
+test('isEstimatedDimensionSource & normalizeLoadedDimensionSource accurately identify unverified fallback items', () => {
+  assert.equal(isEstimatedDimensionSource(undefined), true);
+  assert.equal(isEstimatedDimensionSource(''), true);
+  assert.equal(isEstimatedDimensionSource('Stima standard'), true);
+  assert.equal(isEstimatedDimensionSource('BGG Edizioni Reali'), false);
+  assert.equal(isEstimatedDimensionSource('Catalogo verificato BGG'), false);
+
+  assert.equal(
+    normalizeLoadedDimensionSource({ bggId: 35762, width: 29.7, height: 29.7, depth: 7.2 }, false),
+    'Stima standard'
+  );
+  assert.equal(
+    normalizeLoadedDimensionSource({ bggId: 35762, width: 14.0, height: 19.0, depth: 4.5 }, false),
+    'BGG'
+  );
+  assert.equal(
+    normalizeLoadedDimensionSource({ width: 29.7, height: 29.7, depth: 7.2 }, true),
+    'Catalogo'
+  );
 });
 
 test('selectBestGeekdoVersionDimensions converts inches to cm and prefers standard English/Italian editions', () => {

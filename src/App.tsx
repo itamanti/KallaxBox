@@ -20,11 +20,15 @@ import {
   canChangeOrientationInCube,
   getNextValidBoxPose,
 } from './utils/kallaxMath';
-import { syncCubePlacedBoxesPositions } from './utils/kallaxPhysics';
+import {
+  syncCubePlacedBoxesPositions,
+  reorderCubeBoxesByVisualPosition,
+} from './utils/kallaxPhysics';
 import {
   clearAllShelvesPlacements,
   clearSingleShelfPlacements,
 } from './utils/shelfActions';
+import { applyShelfLayouts, resolveShelfPositions } from './utils/shelfLayout3D';
 import { createTimeoutSignal } from './utils/network';
 import {
   sanitizeBoxImageUrl,
@@ -32,6 +36,10 @@ import {
   coverHydrationKey,
   selectNextMissingCoverBatch,
 } from './utils/boxCover';
+import {
+  isEstimatedDimensionSource,
+  normalizeLoadedDimensionSource,
+} from './utils/dimensionSearch';
 import { ShelfHeader } from './components/ShelfHeader';
 import { ShelfOverview } from './components/ShelfOverview';
 import { LibraryDrawer } from './components/LibraryDrawer';
@@ -69,16 +77,19 @@ export default function App() {
         if (Array.isArray(parsed) && parsed.length > 0) {
           return parsed
             .filter((g) => g && typeof g === 'object' && typeof g.name === 'string' && g.name.trim())
-            .map((g, idx) => ({
-              ...g,
-              id: typeof g.id === 'string' && g.id ? g.id : `game-${idx}-${Date.now()}`,
-              width: typeof g.width === 'number' && g.width > 0 ? g.width : 29.7,
-              height: typeof g.height === 'number' && g.height > 0 ? g.height : 29.7,
-              depth: typeof g.depth === 'number' && g.depth > 0 ? g.depth : 7.2,
-              thumbnail: sanitizeBoxImageUrl(g.thumbnail),
-              image: sanitizeBoxImageUrl(g.image),
-              dimensionSource: g.dimensionSource || (g.bggId ? 'BGG' : 'Catalogo'),
-            }));
+            .map((g, idx) => {
+              const catalogHit = lookupBoardGameInfo({ bggId: g.bggId, name: g.name });
+              return {
+                ...g,
+                id: typeof g.id === 'string' && g.id ? g.id : `game-${idx}-${Date.now()}`,
+                width: typeof g.width === 'number' && g.width > 0 ? g.width : 29.7,
+                height: typeof g.height === 'number' && g.height > 0 ? g.height : 29.7,
+                depth: typeof g.depth === 'number' && g.depth > 0 ? g.depth : 7.2,
+                thumbnail: sanitizeBoxImageUrl(g.thumbnail),
+                image: sanitizeBoxImageUrl(g.image),
+                dimensionSource: normalizeLoadedDimensionSource(g, catalogHit.found),
+              };
+            });
         }
       }
       return INITIAL_GAMES;
@@ -108,6 +119,9 @@ export default function App() {
                 shelfColor: (['white', 'black-brown', 'oak', 'grey'] as const).includes(s?.config?.shelfColor as any) ? s.config.shelfColor : 'white',
               },
               placedBoxes: Array.isArray(s?.placedBoxes) ? s.placedBoxes : [],
+              posX: typeof s?.posX === 'number' && Number.isFinite(s.posX) ? s.posX : undefined,
+              posY: typeof s?.posY === 'number' && Number.isFinite(s.posY) && s.posY >= 0 ? s.posY : undefined,
+              posZ: typeof s?.posZ === 'number' && Number.isFinite(s.posZ) ? s.posZ : undefined,
             };
           });
         }
@@ -426,13 +440,26 @@ export default function App() {
       },
       placedBoxes: [],
     };
-    setShelves((prev) => [...prev, newShelf]);
+    setShelves((prev) => {
+      const next = [...prev, newShelf];
+      return applyShelfLayouts(next, resolveShelfPositions(next));
+    });
     setActiveShelfId(newId);
     setSelectedBoxId(null);
     setToast({
       type: 'success',
       message: `Scaffale "${newShelfName}" aggiunto alla collezione!`,
     });
+  };
+
+  const handleUpdateShelvesLayout = (nextShelves: ShelfUnit[], toastMessage?: string) => {
+    setShelves(nextShelves);
+    if (toastMessage) {
+      setToast({
+        type: 'success',
+        message: toastMessage,
+      });
+    }
   };
 
   const handleSelectShelf = (shelfId: string) => {
@@ -522,6 +549,7 @@ export default function App() {
   const unplacedGames = allGames.filter((g) => !placedGameIds.has(g.id));
 
   // Helper to synchronize all box positions in a specific cube so no boxes overlap
+  // and keep the box list order aligned with the visual arrangement
   const syncCubePlacements = (
     boxes: PlacedBox[],
     targetRow: number,
@@ -533,25 +561,34 @@ export default function App() {
       width: config.cubeWidth,
       height: config.cubeHeight,
     });
-    const syncedMap = new Map(synced.map((s) => [s.id, s]));
+    const ordered = reorderCubeBoxesByVisualPosition(synced, gamesMap);
+    const syncedMap = new Map(ordered.map((s) => [s.id, s]));
     return boxes.map((p) => syncedMap.get(p.id) || p);
   };
 
   // Quick rotation on any box (cycles 90° -> 180° -> 270° -> 0° or next valid pose)
-  const handleRotateBox = (placedId: string, e?: React.MouseEvent | React.TouchEvent | React.PointerEvent) => {
+  const handleRotateBox = (
+    placedId: string,
+    e?: React.MouseEvent | React.TouchEvent | React.PointerEvent,
+    shelfId?: string
+  ) => {
     if (e && e.stopPropagation) e.stopPropagation();
-    const placed = placedBoxes.find((p) => p.id === placedId);
+    const targetShelf =
+      (shelfId ? shelves.find((s) => s.id === shelfId) : undefined) ||
+      shelves.find((s) => s.placedBoxes.some((p) => p.id === placedId)) ||
+      activeShelf;
+    const placed = targetShelf.placedBoxes.find((p) => p.id === placedId);
     if (!placed) return;
 
     const game = gamesMap[placed.gameId];
-    const cubeBoxes = placedBoxes.filter(
+    const cubeBoxes = targetShelf.placedBoxes.filter(
       (p) => p.cubeRow === placed.cubeRow && p.cubeCol === placed.cubeCol
     );
 
     const result = getNextValidBoxPose(
-      config.cubeWidth,
-      config.cubeHeight,
-      config.cubeDepth,
+      targetShelf.config.cubeWidth,
+      targetShelf.config.cubeHeight,
+      targetShelf.config.cubeDepth,
       cubeBoxes,
       placed.id,
       gamesMap,
@@ -566,14 +603,30 @@ export default function App() {
       return;
     }
 
-    setPlacedBoxes((prev) => {
-      const updated = prev.map((p) =>
-        p.id === placedId
-          ? { ...p, orientation: result.orientation, rotation90: result.rotation90 }
-          : p
-      );
-      return syncCubePlacements(updated, placed.cubeRow, placed.cubeCol);
-    });
+    setShelves((prevShelves) =>
+      prevShelves.map((s) => {
+        if (s.id !== targetShelf.id) return s;
+        const updated = s.placedBoxes.map((p) =>
+          p.id === placedId
+            ? { ...p, orientation: result.orientation, rotation90: result.rotation90 }
+            : p
+        );
+        const cubeItems = updated.filter(
+          (p) => p.cubeRow === placed.cubeRow && p.cubeCol === placed.cubeCol
+        );
+        if (cubeItems.length === 0) return { ...s, placedBoxes: updated };
+        const synced = syncCubePlacedBoxesPositions(cubeItems, gamesMap, {
+          width: s.config.cubeWidth,
+          height: s.config.cubeHeight,
+        });
+        const ordered = reorderCubeBoxesByVisualPosition(synced, gamesMap);
+        const syncedMap = new Map(ordered.map((item) => [item.id, item]));
+        return {
+          ...s,
+          placedBoxes: updated.map((p) => syncedMap.get(p.id) || p),
+        };
+      })
+    );
 
     const labelOri =
       result.orientation === 'vertical'
@@ -1155,10 +1208,22 @@ export default function App() {
       };
     });
 
+    const existingByName = new Map(
+      latestGamesRef.current.map((g) => [(g.name || '').toLowerCase(), g])
+    );
+    const toAdd = enriched.filter(
+      (g) => !existingByName.has((g.name || '').toLowerCase())
+    );
+    const existingEstimated = enriched
+      .map((g) => existingByName.get((g.name || '').toLowerCase()))
+      .filter((g): g is GameBox => Boolean(g && isEstimatedDimensionSource(g.dimensionSource)));
+
     setAllGames((prev) => {
       const existingNames = new Set(prev.map((g) => (g.name || '').toLowerCase()));
-      const toAdd = enriched.filter((g) => !existingNames.has((g.name || '').toLowerCase()));
-      const combined = [...toAdd, ...prev];
+      const newAdditions = enriched.filter(
+        (g) => !existingNames.has((g.name || '').toLowerCase())
+      );
+      const combined = [...newAdditions, ...prev];
       try {
         localStorage.setItem('kallaxbox_games', JSON.stringify(combined));
       } catch {
@@ -1173,18 +1238,14 @@ export default function App() {
     });
 
     // Funzione dedicata: cerca immediatamente in rete le misure reali per i giochi da stima standard
-    await searchAndApplyOnlineDimensions(enriched);
+    await searchAndApplyOnlineDimensions([...toAdd, ...existingEstimated]);
   };
 
   const searchAndApplyOnlineDimensions = async (gamesToCheck: GameBox[]) => {
     // Individua tutti i giochi con misure da "Stima standard" o senza fonte reale
-    const needsWebSearch = gamesToCheck.filter((g) => {
-      const isStima =
-        !g.dimensionSource ||
-        g.dimensionSource.toLowerCase().includes('stima') ||
-        g.dimensionSource.toLowerCase().includes('standard');
-      return isStima;
-    });
+    const needsWebSearch = gamesToCheck.filter((g) =>
+      isEstimatedDimensionSource(g.dimensionSource)
+    );
 
     if (needsWebSearch.length === 0) return;
 
@@ -1286,16 +1347,16 @@ export default function App() {
 
     const remainingForWeb = needsWebSearch.filter((g) => !totalUpdatedIds.has(g.id));
 
-    // 2. Interroga il backend a piccoli blocchi di 4 giochi alla volta (evita qualsiasi timeout)
+    // 2. Interroga il backend a piccoli blocchi di 2 giochi alla volta con timeout generoso (evita interruzioni durante fallback AI)
     let backendAvailable = true;
-    const backendBatchSize = 4;
+    const backendBatchSize = 2;
     for (let i = 0; i < remainingForWeb.length && backendAvailable; i += backendBatchSize) {
       const batch = remainingForWeb.slice(i, i + backendBatchSize);
       try {
         const resp = await fetch('/api/games/batch-web-dimensions', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          signal: createTimeoutSignal(25000),
+          signal: createTimeoutSignal(60000),
           body: JSON.stringify({
             games: batch.map((g) => ({
               id: g.id,
@@ -1356,7 +1417,7 @@ export default function App() {
       }
     }
 
-    // 3. Fallback diretto dal browser (Wikipedia CORS open API) per i giochi non ancora risolti
+    // 3. Fallback diretto dal browser (Wikipedia EN + IT CORS open API) per i giochi non ancora risolti
     const pendingBrowserSearch = needsWebSearch.filter((g) => !totalUpdatedIds.has(g.id));
     if (pendingBrowserSearch.length > 0) {
       const chunkSize = 3;
@@ -1373,38 +1434,46 @@ export default function App() {
               const cleanName = (g.name || '').replace(/(\(.*?\)|\[.*?\])/g, '').trim();
               if (!cleanName) return;
 
-              const wikiRes = await fetch(
-                `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-                  `"${cleanName}" "board game"`
-                )}&gsrlimit=2&prop=extracts|pageimages&explaintext=1&exchars=4000&pithumbsize=400&format=json&origin=*`,
-                { signal: createTimeoutSignal(3500) }
-              ).catch(() => null);
+              const wikiQueries = [
+                { lang: 'en', q: `"${cleanName}" "board game"` },
+                { lang: 'it', q: `${cleanName} gioco` },
+              ];
+              const wikiResponses = await Promise.all(
+                wikiQueries.map(async ({ lang, q }) => {
+                  const wikiRes = await fetch(
+                    `https://${lang}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+                      q
+                    )}&gsrlimit=2&prop=extracts|pageimages&explaintext=1&exchars=4000&pithumbsize=400&format=json&origin=*`,
+                    { signal: createTimeoutSignal(4000) }
+                  ).catch(() => null);
+                  if (!wikiRes || !wikiRes.ok) return [];
+                  const wikiData = await wikiRes.json().catch(() => null);
+                  return Object.values(wikiData?.query?.pages || {}) as any[];
+                })
+              );
 
-              if (wikiRes && wikiRes.ok) {
-                const wikiData = await wikiRes.json();
-                const pages = Object.values(wikiData.query?.pages || {}) as any[];
-                const wikiThumb = sanitizeBoxImageUrl(
-                  pages.find((p) => typeof p?.thumbnail?.source === 'string')?.thumbnail?.source
-                );
+              const pages = wikiResponses.flat();
+              const wikiThumb = sanitizeBoxImageUrl(
+                pages.find((p) => typeof p?.thumbnail?.source === 'string')?.thumbnail?.source
+              );
 
-                for (const p of pages) {
-                  const parsed = parseDimensionsFromText(p.extract || '');
-                  if (parsed && parsed.width > 0 && parsed.height > 0 && parsed.depth > 0) {
-                    chunkMap.set(g.id, {
-                      width: parsed.width,
-                      height: parsed.height,
-                      depth: parsed.depth,
-                      source: 'Wikipedia',
-                      thumbnail: wikiThumb,
-                      image: wikiThumb,
-                    });
-                    return;
-                  }
+              for (const p of pages) {
+                const parsed = parseDimensionsFromText(p.extract || '');
+                if (parsed && parsed.width > 0 && parsed.height > 0 && parsed.depth > 0) {
+                  chunkMap.set(g.id, {
+                    width: parsed.width,
+                    height: parsed.height,
+                    depth: parsed.depth,
+                    source: 'Wikipedia',
+                    thumbnail: wikiThumb,
+                    image: wikiThumb,
+                  });
+                  return;
                 }
+              }
 
-                if (wikiThumb) {
-                  wikiCoverOnlyMap.set(g.id, { thumbnail: wikiThumb, image: wikiThumb });
-                }
+              if (wikiThumb) {
+                wikiCoverOnlyMap.set(g.id, { thumbnail: wikiThumb, image: wikiThumb });
               }
             } catch {
               // Ignore single item error
@@ -1476,8 +1545,18 @@ export default function App() {
           placedBoxes={placedBoxes}
           gamesMap={gamesMap}
           selectedBoxId={selectedBoxId}
-          onSelectBox={setSelectedBoxId}
-          onOpenCubeDetail={(r, c) => setCubeDetailCoords({ row: r, col: c })}
+          onSelectBox={(boxId, shelfId) => {
+            if (shelfId && shelfId !== activeShelf.id) {
+              setActiveShelfId(shelfId);
+            }
+            setSelectedBoxId(boxId);
+          }}
+          onOpenCubeDetail={(r, c, shelfId) => {
+            if (shelfId && shelfId !== activeShelf.id) {
+              setActiveShelfId(shelfId);
+            }
+            setCubeDetailCoords({ row: r, col: c });
+          }}
           onRotateBox={handleRotateBox}
           onToggleOrientation={handleToggleOrientation}
           onSetOrientation={handleSetOrientation}
@@ -1504,6 +1583,7 @@ export default function App() {
           onAddShelf={handleAddShelf}
           onRenameShelf={handleRenameShelf}
           onClearAllShelves={handleClearAllShelves}
+          onUpdateShelvesLayout={handleUpdateShelvesLayout}
         />
 
         {/* Right Column: Game Collection Drawer / Side Tray */}
@@ -1627,7 +1707,7 @@ export default function App() {
       {/* Real-time Physical Dimension Overflow & Action Toast Alert */}
       {toast && (
         <div
-          className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-md w-[92%] p-3.5 rounded-2xl bg-slate-900/95 border shadow-2xl backdrop-blur-md flex items-center justify-between gap-3 animate-in fade-in slide-in-from-bottom-5 ${
+          className={`fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-md w-[92%] p-3.5 rounded-2xl bg-slate-900/95 border shadow-2xl backdrop-blur-md flex items-center justify-between gap-3 animate-in fade-in slide-in-from-bottom-5 ${
             toast.type === 'success'
               ? 'border-emerald-500/80 shadow-emerald-950/40'
               : toast.type === 'warning'

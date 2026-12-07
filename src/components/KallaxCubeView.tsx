@@ -21,6 +21,7 @@ import {
   resolveAllCubePositions,
   packAndAlignWithoutGaps,
   validateAndPackCubeBoxes,
+  reorderCubeBoxesByVisualPosition,
 } from '../utils/kallaxPhysics';
 import {
   RotateCw,
@@ -586,18 +587,18 @@ export const KallaxCubeView: React.FC<KallaxCubeViewProps> = ({
       }
     }
 
-    if (activeDragPos && currentBox2D && onUpdatePlacement) {
+    if (activeDragPos && currentBox2D && (onReorderBoxes || onUpdatePlacement)) {
+      let nextPosX: number;
+      let nextPosY: number;
+
       if (isFreeSortUnlocked) {
         // Modalità libera con lucchetto aperto: salva direttamente la posizione senza respingere
         const clamped = clampToShelf(
           { ...currentBox2D, x: activeDragPos.x, y: activeDragPos.y },
           { width: config.cubeWidth, height: config.cubeHeight }
         );
-        onUpdatePlacement(activePlacedId, {
-          posX: Math.round(clamped.x * 10) / 10,
-          posY: Math.round(clamped.y * 10) / 10,
-          lastMovedAt: Date.now(),
-        });
+        nextPosX = Math.round(clamped.x * 10) / 10;
+        nextPosY = Math.round(clamped.y * 10) / 10;
       } else {
         const otherBoxes = current2DBoxes.filter((b) => b.id !== activePlacedId);
         // Try snapping to shelf floor or top of box beneath
@@ -612,12 +613,34 @@ export const KallaxCubeView: React.FC<KallaxCubeViewProps> = ({
           otherBoxes,
           { width: config.cubeWidth, height: config.cubeHeight }
         );
+        nextPosX = finalResolved.x;
+        nextPosY = finalResolved.y;
+      }
 
-        // Save position to placement
+      const now = Date.now();
+      if (onReorderBoxes) {
+        const updatedCubeBoxes = placedBoxes.map((p) => {
+          if (p.id === activePlacedId) {
+            return {
+              ...p,
+              posX: nextPosX,
+              posY: nextPosY,
+              lastMovedAt: now,
+            };
+          }
+          const b2d = current2DBoxes.find((b) => b.id === p.id);
+          return {
+            ...p,
+            posX: b2d ? b2d.x : (p.posX ?? 0),
+            posY: b2d ? b2d.y : (p.posY ?? 0),
+          };
+        });
+        onReorderBoxes(reorderCubeBoxesByVisualPosition(updatedCubeBoxes, gamesMap));
+      } else if (onUpdatePlacement) {
         onUpdatePlacement(activePlacedId, {
-          posX: finalResolved.x,
-          posY: finalResolved.y,
-          lastMovedAt: Date.now(),
+          posX: nextPosX,
+          posY: nextPosY,
+          lastMovedAt: now,
         });
       }
     }

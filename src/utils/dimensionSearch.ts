@@ -167,10 +167,10 @@ export function extractBggAndWikidataFromWikipediaPages(
       else if (targetWords.length > 0 && targetWords.every((w) => titleNorm.includes(w))) score += 18;
       else if (titleNorm.includes(targetNorm) || targetNorm.includes(titleNorm)) score += 10;
 
-      if (/board\s*game|card\s*game|tabletop|gioco\s*da\s*tavolo|brettspiel|jeu\s*de\s*soci/i.test(title + ' ' + shortDesc)) {
+      if (/board\s*game|card\s*game|tabletop|gioco\s*da\s*tavolo|brettspiel|jeu\s*de\s*soci|\bgioco\b|\bjeu\b|\bspiel\b/i.test(title + ' ' + shortDesc)) {
         score += 35;
       }
-      if (/video\s*game|film|episode|disambiguation|list\s+of|bioregion|region|album|song|band|river|city|municipality/i.test(title + ' ' + shortDesc)) {
+      if (/video\s*game|videogioco|film|episode|episodio|disambiguation|disambigua|list\s+of|bioregion|region|album|song|brano|band|river|city|municipality/i.test(title + ' ' + shortDesc)) {
         score -= 30;
       }
       return { page: p, score };
@@ -204,6 +204,109 @@ export function extractBggAndWikidataFromWikipediaPages(
   }
 
   return { bggIds, wikibaseItems };
+}
+
+/**
+ * Determines whether splitting a colon-separated game title (e.g. "Game: Subtitle")
+ * is safe for web ID resolution. Never strip subtitles that designate expansions,
+ * sequels, or distinct standalone spin-offs (e.g. "Everdell: Farshore", "Root: The Riverfolk Expansion").
+ */
+export function shouldSplitColonSubtitleForWebSearch(gameName: string): boolean {
+  if (!gameName || !gameName.includes(':')) return false;
+  const parts = gameName.split(':');
+  const subtitle = parts.slice(1).join(':').trim();
+  if (!subtitle) return false;
+  if (
+    /\b(expansion|espansione|extension|erweiterung|duel|duetto|dice|roll|architects|farshore|riverfolk|underworld|marauder|oceania|european|asia|cities|knights|seafarers|prelude|venus|colonies|turmoil|summer\s+pavilion|queen['’]?s?\s+garden|stained\s+glass|legacy|chronicles|odyssey|season|part\s*\d+|vol\.?\s*\d+|\d+|travel|pocket|compact|big\s*box|deluxe|junior|kids|express)\b/i.test(
+      subtitle
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Checks whether a resolved Geekdo item title is compatible with the queried title,
+ * preventing an expansion/spin-off query (like "Root: The Riverfolk Expansion") from
+ * accidentally accepting the base game's dimensions when resolving BGG IDs via search.
+ */
+export function isGeekdoTitleCompatibleWithQuery(
+  geekdoTitle: string,
+  queryName: string
+): boolean {
+  const gNorm = normalizeGameName(geekdoTitle);
+  const qNorm = normalizeGameName(queryName);
+  if (!gNorm || !qNorm) return true;
+  if (gNorm === qNorm) return true;
+
+  const isExpansionOrSpinOffQuery =
+    /\b(expansion|espansione|extension|erweiterung|duel|duetto|architects|farshore|riverfolk|underworld|marauder|oceania|european|asia|cities|seafarers|prelude|legacy|odyssey|travel|pocket|big\s*box)\b/i.test(
+      queryName
+    ) || queryName.includes(':');
+
+  if (!isExpansionOrSpinOffQuery) {
+    return true;
+  }
+
+  // If the query has a colon subtitle or expansion keyword, check that at least one
+  // significant distinguishing word from the subtitle appears in the Geekdo title.
+  const subtitlePart = queryName.includes(':')
+    ? queryName.split(':').slice(1).join(' ')
+    : queryName;
+  const distinguishingWords = normalizeGameName(subtitlePart)
+    .split(' ')
+    .filter(
+      (w) =>
+        w.length >= 3 &&
+        !/^(the|and|for|with|del|dei|delle|degli|gli|una|uno|con|per|expansion|espansione|edition|edizione|game|gioco)$/.test(
+          w
+        )
+    );
+
+  if (distinguishingWords.length === 0) return true;
+  return distinguishingWords.some((w) => gNorm.includes(w));
+}
+
+/**
+ * Checks whether a game's dimensionSource represents a placeholder estimate
+ * that should be upgraded via online web dimension search.
+ */
+export function isEstimatedDimensionSource(dimensionSource?: string): boolean {
+  if (!dimensionSource || !dimensionSource.trim()) return true;
+  const lower = dimensionSource.toLowerCase();
+  return lower.includes('stima') || lower.includes('standard');
+}
+
+/**
+ * Normalizes a persisted game's dimensionSource on app load so legacy items lacking
+ * a real source (and still sitting at default 29.7 x 29.7 x 7.2 fallback dims)
+ * remain eligible for automatic online dimension search.
+ */
+export function normalizeLoadedDimensionSource(
+  game: {
+    dimensionSource?: string;
+    bggId?: number;
+    width?: number;
+    height?: number;
+    depth?: number;
+  },
+  isVerifiedInCatalog: boolean
+): string {
+  if (game.dimensionSource && game.dimensionSource.trim()) {
+    return game.dimensionSource;
+  }
+  if (isVerifiedInCatalog) {
+    return 'Catalogo';
+  }
+  const isDefaultFallbackBox =
+    Math.abs((game.width ?? 29.7) - 29.7) < 0.05 &&
+    Math.abs((game.height ?? 29.7) - 29.7) < 0.05 &&
+    Math.abs((game.depth ?? 7.2) - 7.2) < 0.05;
+  if (!isDefaultFallbackBox && game.bggId && game.bggId > 0) {
+    return 'BGG';
+  }
+  return 'Stima standard';
 }
 
 /**

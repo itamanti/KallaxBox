@@ -27,6 +27,7 @@ import {
   syncCubePlacedBoxesPositions,
   packAndAlignWithoutGaps,
   validateAndPackCubeBoxes,
+  reorderCubeBoxesByVisualPosition,
 } from '../utils/kallaxPhysics';
 import {
   X,
@@ -234,14 +235,17 @@ export const CubeDetailModal: React.FC<CubeDetailModalProps> = ({
 
   const handleMoveUp = (index: number) => {
     if (index === 0) return;
-    const reordered = [...placedBoxes];
+    const reordered = placedBoxes.map((p) => ({ ...p }));
     const temp = reordered[index - 1];
     reordered[index - 1] = reordered[index];
     reordered[index] = temp;
-    reordered.forEach((p, idx) => {
-      p.order = idx;
-    });
-    const synced = syncCubePlacedBoxesPositions(reordered, gamesMap, {
+    const cleared = reordered.map((p, idx) => ({
+      ...p,
+      order: idx,
+      posX: undefined,
+      posY: undefined,
+    }));
+    const synced = syncCubePlacedBoxesPositions(cleared, gamesMap, {
       width: config.cubeWidth,
       height: config.cubeHeight,
     });
@@ -250,14 +254,17 @@ export const CubeDetailModal: React.FC<CubeDetailModalProps> = ({
 
   const handleMoveDown = (index: number) => {
     if (index >= placedBoxes.length - 1) return;
-    const reordered = [...placedBoxes];
+    const reordered = placedBoxes.map((p) => ({ ...p }));
     const temp = reordered[index + 1];
     reordered[index + 1] = reordered[index];
     reordered[index] = temp;
-    reordered.forEach((p, idx) => {
-      p.order = idx;
-    });
-    const synced = syncCubePlacedBoxesPositions(reordered, gamesMap, {
+    const cleared = reordered.map((p, idx) => ({
+      ...p,
+      order: idx,
+      posX: undefined,
+      posY: undefined,
+    }));
+    const synced = syncCubePlacedBoxesPositions(cleared, gamesMap, {
       width: config.cubeWidth,
       height: config.cubeHeight,
     });
@@ -326,11 +333,18 @@ export const CubeDetailModal: React.FC<CubeDetailModalProps> = ({
   const shelfContainerRef = React.useRef<HTMLDivElement | null>(null);
   const [draggingPlacedId, setDraggingPlacedId] = useState<string | null>(null);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
-  const dragStartPointerRef = React.useRef<{ pointerX: number; pointerY: number; boxCmX: number; boxCmY: number }>({
+  const dragStartPointerRef = React.useRef<{
+    pointerX: number;
+    pointerY: number;
+    boxCmX: number;
+    boxCmY: number;
+    hasMoved: boolean;
+  }>({
     pointerX: 0,
     pointerY: 0,
     boxCmX: 0,
     boxCmY: 0,
+    hasMoved: false,
   });
 
   // Calculate current 2D box representations in cm for all placed boxes
@@ -433,6 +447,7 @@ export const CubeDetailModal: React.FC<CubeDetailModalProps> = ({
       pointerY: e.clientY,
       boxCmX: currentBox2D.x,
       boxCmY: currentBox2D.y,
+      hasMoved: false,
     };
 
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
@@ -444,6 +459,15 @@ export const CubeDetailModal: React.FC<CubeDetailModalProps> = ({
 
     const targetBox2D = current2DBoxes.find((b) => b.id === draggingPlacedId);
     if (!targetBox2D) return;
+
+    const moveDist = Math.hypot(
+      e.clientX - dragStartPointerRef.current.pointerX,
+      e.clientY - dragStartPointerRef.current.pointerY
+    );
+    if (!dragStartPointerRef.current.hasMoved && moveDist < 4) {
+      return;
+    }
+    dragStartPointerRef.current.hasMoved = true;
 
     const rect = shelfContainerRef.current.getBoundingClientRect();
     const pxPerCmX = rect.width / config.cubeWidth;
@@ -490,45 +514,63 @@ export const CubeDetailModal: React.FC<CubeDetailModalProps> = ({
       // Ignore if capture already lost
     }
 
-    const currentBox2D = current2DBoxes.find((b) => b.id === draggingPlacedId);
-    if (dragPos && currentBox2D) {
-      if (isFreeSortUnlocked) {
-        // Modalità libera con lucchetto aperto: salva direttamente la posizione senza respingere
-        const clamped = clampToShelf(
-          { ...currentBox2D, x: dragPos.x, y: dragPos.y },
-          { width: config.cubeWidth, height: config.cubeHeight }
-        );
-        onUpdatePlacement(draggingPlacedId, {
-          posX: Math.round(clamped.x * 10) / 10,
-          posY: Math.round(clamped.y * 10) / 10,
-          lastMovedAt: Date.now(),
-        });
-      } else {
-        const otherBoxes = current2DBoxes.filter((b) => b.id !== draggingPlacedId);
-        // Try snapping to shelf floor or top of box beneath
-        const snapped = snapToSupportOrFloor(
-          { ...currentBox2D, x: dragPos.x, y: dragPos.y },
-          otherBoxes
-        );
-
-        // Final collision resolution pass to guarantee zero overlap
-        const finalResolved = resolveCollisionsAndClamp(
-          snapped,
-          otherBoxes,
-          { width: config.cubeWidth, height: config.cubeHeight }
-        );
-
-        // Save position to placement
-        onUpdatePlacement(draggingPlacedId, {
-          posX: finalResolved.x,
-          posY: finalResolved.y,
-          lastMovedAt: Date.now(),
-        });
-      }
-    }
+    const activePlacedId = draggingPlacedId;
+    const activeDragPos = dragPos;
+    const hasMoved = dragStartPointerRef.current.hasMoved;
+    const currentBox2D = current2DBoxes.find((b) => b.id === activePlacedId);
 
     setDraggingPlacedId(null);
     setDragPos(null);
+
+    if (!hasMoved || !activeDragPos || !currentBox2D) return;
+
+    let nextPosX: number;
+    let nextPosY: number;
+
+    if (isFreeSortUnlocked) {
+      // Modalità libera con lucchetto aperto: salva direttamente la posizione senza respingere
+      const clamped = clampToShelf(
+        { ...currentBox2D, x: activeDragPos.x, y: activeDragPos.y },
+        { width: config.cubeWidth, height: config.cubeHeight }
+      );
+      nextPosX = Math.round(clamped.x * 10) / 10;
+      nextPosY = Math.round(clamped.y * 10) / 10;
+    } else {
+      const otherBoxes = current2DBoxes.filter((b) => b.id !== activePlacedId);
+      // Try snapping to shelf floor or top of box beneath
+      const snapped = snapToSupportOrFloor(
+        { ...currentBox2D, x: activeDragPos.x, y: activeDragPos.y },
+        otherBoxes
+      );
+
+      // Final collision resolution pass to guarantee zero overlap
+      const finalResolved = resolveCollisionsAndClamp(
+        snapped,
+        otherBoxes,
+        { width: config.cubeWidth, height: config.cubeHeight }
+      );
+      nextPosX = finalResolved.x;
+      nextPosY = finalResolved.y;
+    }
+
+    const now = Date.now();
+    const updatedCubeBoxes = placedBoxes.map((p) => {
+      if (p.id === activePlacedId) {
+        return {
+          ...p,
+          posX: nextPosX,
+          posY: nextPosY,
+          lastMovedAt: now,
+        };
+      }
+      const b2d = current2DBoxes.find((b) => b.id === p.id);
+      return {
+        ...p,
+        posX: b2d ? b2d.x : (p.posX ?? 0),
+        posY: b2d ? b2d.y : (p.posY ?? 0),
+      };
+    });
+    onReorderBoxes(reorderCubeBoxesByVisualPosition(updatedCubeBoxes, gamesMap));
   };
 
   // Shelf finish styling for the miniature

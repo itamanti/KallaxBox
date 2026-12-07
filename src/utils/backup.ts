@@ -226,6 +226,9 @@ function sanitizeShelf(
     name: shelfName,
     config,
     placedBoxes,
+    posX: optionalFiniteNumber(s.posX),
+    posY: optionalFiniteNumber(s.posY),
+    posZ: optionalFiniteNumber(s.posZ),
   };
 }
 

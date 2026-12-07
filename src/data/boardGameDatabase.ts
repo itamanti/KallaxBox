@@ -51,9 +51,13 @@ export function parseDimensionsFromText(text: string): ParsedDimensions | null {
     return sorted[0] >= 0.8 && sorted[1] >= 3.0 && sorted[2] <= 120;
   };
 
-  // 1. Check mm: "120 x 90 x 30 mm"
-  const mmMatch = text.match(/(\d+(?:[.,]\d+)?)\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*(?:mm|millimetri)\b/i);
-  if (mmMatch) {
+  // 1. Check mm: "120 x 90 x 30 mm" or "120 mm x 90 mm x 30 mm"
+  const mmMatches = [
+    ...text.matchAll(
+      /(\d+(?:[.,]\d+)?)\s*(?:mm|millimetri)?\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*(?:mm|millimetri)?\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*(?:mm|millimetri)\b/gi
+    ),
+  ];
+  for (const mmMatch of mmMatches) {
     const w = Math.round((parseNum(mmMatch[1]) / 10) * 10) / 10;
     const h = Math.round((parseNum(mmMatch[2]) / 10) * 10) / 10;
     const d = Math.round((parseNum(mmMatch[3]) / 10) * 10) / 10;
@@ -62,8 +66,12 @@ export function parseDimensionsFromText(text: string): ParsedDimensions | null {
     }
   }
 
-  // 2. Check cm: "... or 12.0 x 9.0 x 3.0 cm" or "13 x 13 x 7,5 cm"
-  const cmMatches = [...text.matchAll(/(?:or\s+)?(\d+(?:[.,]\d+)?)\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*(?:cm|centimetri)\b/gi)];
+  // 2. Check cm: "... or 12.0 x 9.0 x 3.0 cm", "30 cm x 30 cm x 7 cm", or "cm 29,5 x 29,5 x 7"
+  const cmMatches = [
+    ...text.matchAll(
+      /(?:or\s+)?(\d+(?:[.,]\d+)?)\s*(?:cm|centimetri)?\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*(?:cm|centimetri)?\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*(?:cm|centimetri)\b/gi
+    ),
+  ];
   for (const cmMatch of cmMatches) {
     const w = Math.round(parseNum(cmMatch[1]) * 10) / 10;
     const h = Math.round(parseNum(cmMatch[2]) * 10) / 10;
@@ -73,9 +81,27 @@ export function parseDimensionsFromText(text: string): ParsedDimensions | null {
     }
   }
 
+  const cmPrefixMatches = [
+    ...text.matchAll(
+      /\b(?:cm|centimetri)\s*[:.]?\s*(\d+(?:[.,]\d+)?)\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*[x×*]\s*(\d+(?:[.,]\d+)?)/gi
+    ),
+  ];
+  for (const cmPrefixMatch of cmPrefixMatches) {
+    const w = Math.round(parseNum(cmPrefixMatch[1]) * 10) / 10;
+    const h = Math.round(parseNum(cmPrefixMatch[2]) * 10) / 10;
+    const d = Math.round(parseNum(cmPrefixMatch[3]) * 10) / 10;
+    if (isRealisticBox(w, h, d)) {
+      return { width: w, height: h, depth: d };
+    }
+  }
+
   // 3. Check inches: "4.72 x 3.54 x 1.18 inches" or "4.72\" x 3.54\" x 1.18\""
-  const inMatch = text.match(/(\d+(?:[.,]\d+)?)\s*(?:\"|in|inches)?\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*(?:\"|in|inches)?\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*(?:inches|inch|in|\")(?:\b|(?=\s|$))/i);
-  if (inMatch) {
+  const inMatches = [
+    ...text.matchAll(
+      /(\d+(?:[.,]\d+)?)\s*(?:"|″|in|inches)?\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*(?:"|″|in|inches)?\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*(?:inches|inch|in\b|"|″)/gi
+    ),
+  ];
+  for (const inMatch of inMatches) {
     const w = Math.round(parseNum(inMatch[1]) * 2.54 * 10) / 10;
     const h = Math.round(parseNum(inMatch[2]) * 2.54 * 10) / 10;
     const d = Math.round(parseNum(inMatch[3]) * 2.54 * 10) / 10;

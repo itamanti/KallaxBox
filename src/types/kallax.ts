@@ -49,6 +49,9 @@ export interface ShelfUnit {
   name: string;
   config: KallaxConfig;
   placedBoxes: PlacedBox[];
+  posX?: number; // Center X in cm in 3D multi-shelf layout
+  posY?: number; // Base Y in cm (0 = floor, >0 = stacked on another shelf)
+  posZ?: number; // Center Z in cm
 }
 
 export interface EffectiveDimensions {

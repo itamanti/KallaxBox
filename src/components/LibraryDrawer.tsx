@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { GameBox, PlacedBox, KallaxConfig } from '../types/kallax';
 import { canGameFitInCube } from '../utils/kallaxMath';
 import { pickDisplayCoverWithProxy } from '../utils/boxCover';
+import { isEstimatedDimensionSource } from '../utils/dimensionSearch';
 import {
   Search,
   Plus,
@@ -204,30 +205,15 @@ export const LibraryDrawer: React.FC<LibraryDrawerProps> = ({
         </div>
 
         {/* Banner per giochi con stima standard */}
-        {allGames.some(
-          (g) =>
-            !g.dimensionSource ||
-            g.dimensionSource.toLowerCase().includes('stima') ||
-            g.dimensionSource.toLowerCase().includes('standard')
-        ) && onSearchEstimatedGamesOnline && (
+        {allGames.some((g) => isEstimatedDimensionSource(g.dimensionSource)) && onSearchEstimatedGamesOnline && (
           <div className="mx-3 mt-2.5 p-2.5 rounded-xl bg-amber-950/40 border border-amber-800/50 flex items-center justify-between gap-2 shadow-sm">
             <div className="flex items-center gap-2 min-w-0">
               <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
               <div className="text-xs text-amber-200 truncate">
                 <span className="font-bold text-amber-100">
-                  {allGames.filter(
-                    (g) =>
-                      !g.dimensionSource ||
-                      g.dimensionSource.toLowerCase().includes('stima') ||
-                      g.dimensionSource.toLowerCase().includes('standard')
-                  ).length}
+                  {allGames.filter((g) => isEstimatedDimensionSource(g.dimensionSource)).length}
                 </span>{' '}
-                {allGames.filter(
-                  (g) =>
-                    !g.dimensionSource ||
-                    g.dimensionSource.toLowerCase().includes('stima') ||
-                    g.dimensionSource.toLowerCase().includes('standard')
-                ).length === 1
+                {allGames.filter((g) => isEstimatedDimensionSource(g.dimensionSource)).length === 1
                   ? 'gioco con'
                   : 'giochi con'}{' '}
                 <em>stima standard</em>

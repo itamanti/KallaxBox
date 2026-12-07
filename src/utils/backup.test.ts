@@ -63,6 +63,9 @@ const SAMPLE_SHELVES: ShelfUnit[] = [
   {
     id: 'shelf-studio',
     name: 'Kallax Studio',
+    posX: 0,
+    posY: 76.2,
+    posZ: 0,
     config: {
       rows: 1,
       cols: 2,
@@ -104,6 +107,9 @@ test('round-trip create, serialize, and parse preserves games, shelves, placemen
   assert.equal(result.backup.games[1].thumbnail, undefined);
   assert.equal(result.backup.shelves[0].config.shelfColor, 'oak');
   assert.equal(result.backup.shelves[0].placedBoxes[0].gameId, 'g-1');
+  assert.equal(result.backup.shelves[1].posX, 0);
+  assert.equal(result.backup.shelves[1].posY, 76.2);
+  assert.equal(result.backup.shelves[1].posZ, 0);
 });
 
 test('parseBackupPayload rejects empty or malformed JSON', () => {
