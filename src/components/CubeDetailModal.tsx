@@ -17,6 +17,7 @@ import {
 } from '../utils/kallaxMath';
 import { computeBoxLabelStyle } from '../utils/boxLabelStyle';
 import { resolveBoxCoverUrl, shouldShowBoxCoverImage } from '../utils/boxCover';
+import { resolveDropdownGameSelection } from '../utils/cubeInsert';
 import {
   Box2D,
   resolveCollisionsAndClamp,
@@ -924,30 +925,45 @@ export const CubeDetailModal: React.FC<CubeDetailModalProps> = ({
             const canInsert = selectedGameObj && fitCheck?.canFit;
 
             const handleExecuteInsert = (gameIdToInsert: string) => {
-              const gameObj = unplacedGames.find((g) => g.id === gameIdToInsert);
-              if (!gameObj) return;
-              const check = canGameFitInCube(config.cubeWidth, config.cubeHeight, config.cubeDepth, placedBoxes, gameObj, gamesMap, targetOri);
-              if (check.canFit) {
+              const resolution = resolveDropdownGameSelection({
+                gameId: gameIdToInsert,
+                unplacedGames,
+                cubeWidth: config.cubeWidth,
+                cubeHeight: config.cubeHeight,
+                cubeDepth: config.cubeDepth,
+                placedBoxes,
+                gamesMap,
+                targetOrientation: targetOri,
+              });
+
+              if (resolution.action === 'clear') {
+                setSelectedGameToAdd('');
+                return;
+              }
+              if (resolution.action === 'noop') return;
+
+              if (resolution.action === 'insert') {
                 onAddPlacement(
-                  gameIdToInsert,
+                  resolution.game.id,
                   row,
                   col,
-                  check.suggestedOrientation ?? targetOri,
-                  check.suggestedRotation
+                  resolution.fit.suggestedOrientation ?? targetOri,
+                  resolution.fit.suggestedRotation
                 );
                 setSelectedGameToAdd('');
                 setAddGameSearch('');
                 setModalAlert({
                   type: 'success',
                   message:
-                    check.protrudesDepthCm && check.protrudesDepthCm > 0
-                      ? `"${gameObj.name}" inserito nel vano (sporge di ${check.protrudesDepthCm} cm in profondità).`
-                      : `"${gameObj.name}" inserito nel vano con successo!`,
+                    resolution.fit.protrudesDepthCm && resolution.fit.protrudesDepthCm > 0
+                      ? `"${resolution.game.name}" inserito nel vano (sporge di ${resolution.fit.protrudesDepthCm} cm in profondità).`
+                      : `"${resolution.game.name}" inserito nel vano con successo!`,
                 });
               } else {
+                setSelectedGameToAdd(resolution.game.id);
                 setModalAlert({
                   type: 'error',
-                  message: `"${gameObj.name}" non entra in questo vano (${check.reason || 'supera misure geometriche'}).`,
+                  message: `"${resolution.game.name}" non entra in questo vano (${resolution.reason}).`,
                 });
               }
             };
@@ -992,17 +1008,76 @@ export const CubeDetailModal: React.FC<CubeDetailModalProps> = ({
                   )}
                 </div>
 
-                {/* Dropdown list + Inserisci button */}
+                {/* Orientation Choice before selecting */}
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-400 flex-wrap">
+                  <span className="text-slate-400">Orientamento inserimento:</span>
+                  <div className="flex items-center gap-1 p-0.5 bg-slate-900 rounded-lg border border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setAddOrientation('auto')}
+                      className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors cursor-pointer ${
+                        addOrientation === 'auto'
+                          ? 'bg-amber-500 text-slate-950 font-bold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Auto
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddOrientation('vertical')}
+                      className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors cursor-pointer ${
+                        addOrientation === 'vertical'
+                          ? 'bg-amber-500 text-slate-950 font-bold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      In costa
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddOrientation('horizontal')}
+                      className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors cursor-pointer ${
+                        addOrientation === 'horizontal'
+                          ? 'bg-amber-500 text-slate-950 font-bold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      In pila
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddOrientation('frontal')}
+                      className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors cursor-pointer ${
+                        addOrientation === 'frontal'
+                          ? 'bg-amber-500 text-slate-950 font-bold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Frontale
+                    </button>
+                  </div>
+                </div>
+
+                {/* Dropdown list (auto-inserts on selection when fitting) + manual Inserisci fallback */}
                 <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                   <select
+                    aria-label="Scegli un gioco dalla libreria"
                     value={selectedGameToAdd}
-                    onChange={(e) => setSelectedGameToAdd(e.target.value)}
-                    className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      if (!nextId) {
+                        setSelectedGameToAdd('');
+                        return;
+                      }
+                      handleExecuteInsert(nextId);
+                    }}
+                    className="flex-1 min-w-0 w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
                   >
                     <option value="">
                       {addGameSearch
-                        ? `-- Seleziona tra i ${filteredUnplacedGames.length} giochi trovati --`
-                        : `-- Oppure seleziona dall'elenco a cascata (${unplacedGames.length}) --`}
+                        ? `-- Scegli tra i ${filteredUnplacedGames.length} giochi trovati --`
+                        : `-- Scegli un gioco dalla libreria per inserirlo (${unplacedGames.length}) --`}
                     </option>
                     {filteredUnplacedGames.map((g) => {
                       const fit = canGameFitInCube(config.cubeWidth, config.cubeHeight, config.cubeDepth, placedBoxes, g, gamesMap, targetOri);
@@ -1014,6 +1089,7 @@ export const CubeDetailModal: React.FC<CubeDetailModalProps> = ({
                     })}
                   </select>
                   <button
+                    type="button"
                     disabled={!canInsert}
                     onClick={() => {
                       if (selectedGameToAdd) handleExecuteInsert(selectedGameToAdd);
@@ -1124,57 +1200,6 @@ export const CubeDetailModal: React.FC<CubeDetailModalProps> = ({
                     )}
                   </div>
                 )}
-
-                {/* Optional Orientation Choice when Adding */}
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-400 flex-wrap">
-                  <span className="text-slate-400">Orientamento inserimento:</span>
-                  <div className="flex items-center gap-1 p-0.5 bg-slate-900 rounded-lg border border-slate-800">
-                    <button
-                      type="button"
-                      onClick={() => setAddOrientation('auto')}
-                      className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
-                        addOrientation === 'auto'
-                          ? 'bg-amber-500 text-slate-950 font-bold'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      Auto
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAddOrientation('vertical')}
-                      className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
-                        addOrientation === 'vertical'
-                          ? 'bg-amber-500 text-slate-950 font-bold'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      In costa
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAddOrientation('horizontal')}
-                      className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
-                        addOrientation === 'horizontal'
-                          ? 'bg-amber-500 text-slate-950 font-bold'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      In pila
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAddOrientation('frontal')}
-                      className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
-                        addOrientation === 'frontal'
-                          ? 'bg-amber-500 text-slate-950 font-bold'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      Frontale
-                    </button>
-                  </div>
-                </div>
 
                 {selectedGameObj && !canInsert && fitCheck && (
                   <div className="flex items-center gap-2 p-2 rounded-lg bg-red-950/60 border border-red-500/40 text-red-300 text-xs animate-in fade-in">
